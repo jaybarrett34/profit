@@ -31,16 +31,9 @@ class Feed(Protocol):
     def days(self) -> list[date]: ...
 
 
-def _normalise(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
-    df = df.rename(columns=str.lower)
-    df = df.rename(columns={"time": "t", "timestamp": "t", "open": "o", "high": "h",
-                            "low": "l", "close": "c", "volume": "v"})
-    missing = {"t", "o", "h", "l", "c", "v"} - set(df.columns)
-    if missing:
-        raise ValueError(f"bars need columns t,o,h,l,c,v; missing {sorted(missing)}")
-    if "instrument_id" not in df:
-        df["instrument_id"] = 0
-    return with_clock(df[["t", "o", "h", "l", "c", "v", "instrument_id"]], cfg)
+def _normalise(df, cfg: Config, tz: str | None = None) -> pd.DataFrame:
+    from .normalize import to_bars
+    return with_clock(to_bars(df, tz), cfg)
 
 
 @dataclass
@@ -70,8 +63,15 @@ def ReplayFeed(path: Path | str, cfg: Config = DEFAULT, since: str | None = None
     return FrameFeed(bars, cfg)
 
 
-def CSVFeed(source: str | Path | io.IOBase, cfg: Config = DEFAULT) -> FrameFeed:
-    return FrameFeed(_normalise(pd.read_csv(source), cfg), cfg)
+def CSVFeed(source: str | Path | io.IOBase, cfg: Config = DEFAULT, tz: str | None = None) -> FrameFeed:
+    """Any chart export; see normalize.to_bars for what it tolerates. `tz` for naive local stamps."""
+    return FrameFeed(_normalise(pd.read_csv(source), cfg, tz), cfg)
+
+
+def SynthFeed(day: str, seed: int = 0, cfg: Config = DEFAULT) -> FrameFeed:
+    """A Monte Carlo session (profit.synth) through the same normaliser as real data."""
+    from .synth import session
+    return FrameFeed(_normalise(session(day, seed), cfg), cfg)
 
 
 @dataclass

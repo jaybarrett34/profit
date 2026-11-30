@@ -80,7 +80,7 @@ def draw(bars: pd.DataFrame | None, table: pd.DataFrame, items: list[dict], rela
 def chart_tab():
     left, right = st.columns([1, 3])
     with left:
-        src = st.radio("Bars", ["2025 demo (relative ticks)", "Upload a CSV"])
+        src = st.radio("Bars", ["2025 demo (relative ticks)", "Synthetic session (Monte Carlo)", "Upload a CSV"])
         script_text = st.text_area("Overlay script", DEFAULT_SCRIPT, height=300,
                                    help="YAML. Expressions can use any signal column and the inputs.")
     bars, relative = None, False
@@ -91,6 +91,15 @@ def chart_tab():
             table = sig[sig["day"] == day].copy()
             table = table.assign(price=table["limit_rel"], tp_price=table["tp_rel"], sl_price=table["sl_rel"])
             relative = True
+        elif src.startswith("Synthetic"):
+            from profit.feed import SynthFeed
+            from profit.signals import signals
+            seed = left.number_input("Seed", 0, 10_000, 7, help="Each seed is a different made-up session.")
+            day = pd.Timestamp("2026-11-30").date()
+            bars = SynthFeed(str(day), int(seed)).session(day)
+            table = signals(bars, day, brain())
+            bars = bars[bars["day"] == day]
+            st.caption("Synthetic bars: fat-tailed, volatility clustering, intraday U shape. Not market data.")
         else:
             from profit.feed import CSVFeed
             from profit.signals import signals

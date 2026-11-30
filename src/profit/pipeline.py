@@ -530,15 +530,18 @@ def step_direction(cfg=CFG, h=15, k=None):
     for part, frame in (("dev", dev), ("holdout", test)):
         g = pd.DataFrame({"regime": reg.regime(frame), "fwd": frame[fwd_col].to_numpy()})
         rep[f"regimes_{part}"] = g.groupby("regime")["fwd"].agg(["count", "mean", "std"]).round(2).reset_index().to_dict("records")
-    (ART / "strategies_tree.txt").write_text(tree_rules(final["tree"]))
-    joblib.dump({"models": final, "k": k, "h": h}, CACHE / "direction_models.joblib")
-    save_json(rep, "direction_report.json")
+    sfx = "" if h == 15 else f"_{h}m"               # 15 min is the shipped horizon
+    (ART / f"strategies_tree{sfx}.txt").write_text(tree_rules(final["tree"]))
+    joblib.dump({"models": final, "k": k, "h": h}, CACHE / f"direction_models{sfx}.joblib")
+    save_json(rep, f"direction_report{sfx}.json")
     log("direction oos", {n: (round(v["f1_macro"], 3), round(v["ticks_per_act"], 2)) for n, v in rep["oos"].items()})
     log("direction holdout", {n: (round(v["f1_macro"], 3), round(v["ticks_per_act"], 2)) for n, v in rep["holdout"].items()})
     return rep
 
 
 STEPS["direction"] = step_direction
+STEPS["direction5"] = lambda cfg=CFG: step_direction(cfg, h=5)
+STEPS["direction30"] = lambda cfg=CFG: step_direction(cfg, h=30)
 
 if __name__ == "__main__":
     ART.mkdir(exist_ok=True)
