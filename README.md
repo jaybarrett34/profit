@@ -92,6 +92,11 @@ rows = signals(bars, day, Brain.load())
 2. New app, entry point `app/streamlit_app.py`, Python 3.12. Cloud installs `app/requirements.txt`.
 3. With no raw bars present, the app runs in public mode: the 2025 demo plus CSV upload.
 
-## Public mode
+## The hosted app
 
-When the raw bars are absent (Streamlit Community Cloud), or when `PROFIT_PUBLIC=1` is set, the chart shows the 2025 signals in ticks relative to the decision price. It shows no raw prices.
+`app/streamlit_app.py` is deliberately thin. It holds no keys, has no feed code, and reads no raw extract. It offers:
+- the 2025 demo, in ticks relative to the decision price;
+- running the saved model on an uploaded CSV of bars;
+- the prop-rules and results tabs.
+
+Fetching data and live wiring are local tools (`profit.fetch`, `profit.broker`).

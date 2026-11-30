@@ -1,13 +1,14 @@
 """Profit: limit placement and prop-rule-aware brackets for MNQ.
 
-Run locally:  uv run streamlit run app/streamlit_app.py
-Public mode (no raw prices, e.g. Streamlit Community Cloud): set PROFIT_PUBLIC=1
-or let it fall back automatically when the local bar extract is absent.
+The hosted app only does two things with data: a 2025 demo in relative ticks, and running the
+saved model on a CSV of 1-minute bars someone uploads. Getting bars (Databento, TopstepX)
+is local tooling and stays out of here: see `python -m profit.fetch`.
+
+Run:  uv run streamlit run app/streamlit_app.py
 """
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -26,8 +27,6 @@ from profit.rules import DayPolicy, monte_carlo, trade_days  # noqa: E402
 
 ART = ROOT / "artifacts"
 MODELS = ART / "models"
-BARS = ART / "cache" / "bars.parquet"
-PUBLIC = os.environ.get("PROFIT_PUBLIC") == "1" or not BARS.exists()
 
 st.set_page_config(page_title="Profit: MNQ limit placement", layout="wide")
 
@@ -36,12 +35,6 @@ st.set_page_config(page_title="Profit: MNQ limit placement", layout="wide")
 def brain():
     from profit.signals import Brain
     return Brain.load(MODELS)
-
-
-@st.cache_resource
-def replay_feed():
-    from profit.feed import ReplayFeed
-    return ReplayFeed(BARS, since=DEFAULT.splits.holdout_start)
 
 
 @st.cache_data
@@ -87,35 +80,26 @@ def draw(bars: pd.DataFrame | None, table: pd.DataFrame, items: list[dict], rela
 def chart_tab():
     left, right = st.columns([1, 3])
     with left:
-        sources = (["Public demo (2025, relative ticks)", "Upload chart CSV"] if PUBLIC else
-                   ["Replay 2025 holdout", "Upload chart CSV", "TopstepX via local broker"])
-        src = st.radio("Chart feed", sources)
+        src = st.radio("Bars", ["2025 demo (relative ticks)", "Upload a CSV"])
         script_text = st.text_area("Overlay script", DEFAULT_SCRIPT, height=300,
                                    help="YAML. Expressions can use any signal column and the inputs.")
     bars, relative = None, False
     try:
-        if src.startswith("Public"):
+        if src.startswith("2025"):
             sig = public_signals()
             day = left.selectbox("Trading day", sorted(sig["day"].unique())[::-1])
             table = sig[sig["day"] == day].copy()
             table = table.assign(price=table["limit_rel"], tp_price=table["tp_rel"], sl_price=table["sl_rel"])
             relative = True
         else:
+            from profit.feed import CSVFeed
             from profit.signals import signals
-            if src.startswith("Replay"):
-                feed = replay_feed()
-            elif src.startswith("Upload"):
-                from profit.feed import CSVFeed
-                up = left.file_uploader("CSV with t,o,h,l,c,v (UTC)", type="csv")
-                if not up:
-                    st.info("Upload 1-minute bars (t,o,h,l,c,v, UTC) to run the model. Make one locally with "
-                            "`uv run python -m profit.fetch --day YYYY-MM-DD --out mnq.csv`; include the "
-                            "30 hours before the session.")
-                    return
-                feed = CSVFeed(up)
-            else:
-                from profit.feed import BrokerFeed
-                feed = BrokerFeed()
+            up = left.file_uploader("1-minute bars: t,o,h,l,c,v (UTC)", type="csv")
+            if not up:
+                st.info("Upload 1-minute bars for a trading day plus the 30 hours before it. "
+                        "Make one locally with `uv run python -m profit.fetch --day YYYY-MM-DD --out mnq.csv`.")
+                return
+            feed = CSVFeed(up)
             day = left.selectbox("Trading day", feed.days()[::-1])
             bars = feed.session(day)
             table = signals(bars, day, brain())
