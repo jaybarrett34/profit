@@ -1,0 +1,35 @@
+{
+  "decisions": 18460,
+  "calls": 14658,
+  "filled_calls": 6293,
+  "markout_ticks_per_filled_call": -1.391965676148106,
+  "trades_non_overlapping": 3646,
+  "bracket_ticks_per_trade": -1.2803291278112983,
+  "win_rate": 0.2863411958310477,
+  "account_fixed_policy": {
+    "policy": {
+      "contracts": 2,
+      "daily_stop": 400.0,
+      "daily_take": 600.0,
+      "max_trades": 6
+    },
+    "p_pass": 0.0,
+    "p_fail": 0.033,
+    "p_open": 0.967,
+    "median_days_to_pass": null,
+    "n_days_pool": 253
+  },
+  "account_best_policy_in_sample_2025_for_reference": {
+    "policy": {
+      "contracts": 8,
+      "daily_stop": 800.0,
+      "daily_take": 1200.0,
+      "max_trades": 6
+    },
+    "p_pass": 0.01,
+    "p_fail": 0.9483333333333334,
+    "p_open": 0.04166666666666663,
+    "median_days_to_pass": 34.0,
+    "n_days_pool": 253
+  }
+}

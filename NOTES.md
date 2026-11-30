@@ -47,3 +47,21 @@
 - RF depth 8 and XGB depth 4 sit on the edge of their grids; extend both grids.
 - Raw bars are not committed (Databento license). The app runs in public mode without them.
 - Deadlines: presentation submission Dec 1, 11:59 PM AZ (presenting 12/1 or 12/3, still to confirm). Report Dec 11.
+
+## Update 2026-11-30, 11:40
+
+- **Built:**
+  - `direction.py`: ICT flags, PCA plus KMeans regimes (k=6, silhouette 0.13), a decision tree for long/short/flat, and contenders (majority, logistic, XGBoost, Darts LightGBM).
+  - The plug-and-play `brain.joblib`.
+  - `fetch.py`: bars to CSV.
+  - `broker.py`: read-only localhost token broker.
+  - Hosting files: `app/requirements.txt`, `.streamlit/config.toml`.
+  - 36 tests, all passing.
+- **Direction over 15 min:**
+  - The tree has the best macro-F1 (OOS 0.376, 2025 0.382, against 0.207 for majority). Its rules are just ATR bands: low volatility is flat, mid is long, high is short.
+  - Every model loses money per call after fees.
+  - Regime forward means sit near 0 and flip sign in 2025.
+- **End to end on 2025** (tree direction, fill-model offset, model TP/SL, one position at a time):
+  - 3,646 trades at -1.28 ticks each, 29% wins.
+  - With a fixed policy the account passes 0% of the time (3% blown, the rest still open after 60 days).
+- **Still open:** periodic splines, MiniRocket, LIME, Darts statistical models and ensembles, the Databento vs ProjectX parity test, and running the 5/30-minute horizons through the models (their labels already exist).

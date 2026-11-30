@@ -2,8 +2,8 @@
 
 - ReplayFeed: the local Databento extract (never shipped, license).
 - CSVFeed: any chart export with t, o, h, l, c, v columns.
-- ProjectXFeed: TopstepX / ProjectX Gateway REST bars (POST /api/History/retrieveBars,
-  unit 2 = minute). Needs PROJECTX_USER and PROJECTX_API_KEY; read-only, places no orders.
+- BrokerFeed: TopstepX / ProjectX Gateway 1-minute bars via the local, read-only token
+  broker (profit.broker). The key and token stay inside the broker process.
 
 Every feed returns bars with the exchange clock attached (data.with_clock), so the
 rest of the code never knows where the bars came from.
@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
@@ -24,7 +23,7 @@ import pandas as pd
 from .config import DEFAULT, Config
 from .data import with_clock
 
-WARMUP = timedelta(hours=3)      # enough history for the 60-bar features
+WARMUP = timedelta(hours=30)     # the prior trading day (for its high/low) plus 60-bar features
 
 
 class Feed(Protocol):
@@ -76,43 +75,25 @@ def CSVFeed(source: str | Path | io.IOBase, cfg: Config = DEFAULT) -> FrameFeed:
 
 
 @dataclass
-class ProjectXFeed:
-    """Polls 1-minute bars from the ProjectX Gateway (TopstepX)."""
-    symbol: str = "MNQ"
-    base: str = "https://api.topstepx.com"
-    live: bool = False
+class BrokerFeed:
+    """1-minute TopstepX bars through the local token broker (profit.broker).
+
+    The app never sees the API key or the session token: it only knows the broker's
+    per-run secret, read from ~/.profit/broker.secret (mode 0600)."""
+    url: str = "http://127.0.0.1:8799"
     cfg: Config = DEFAULT
-    _token: str | None = field(default=None, repr=False)
-    _contract: str | None = None
 
-    def _post(self, path: str, body: dict) -> dict:
-        headers = {"Content-Type": "application/json", "accept": "text/plain"}
-        if self._token:
-            headers["Authorization"] = f"Bearer {self._token}"
-        req = urllib.request.Request(self.base + path, json.dumps(body).encode(), headers)
-        with urllib.request.urlopen(req, timeout=20) as r:
-            out = json.loads(r.read())
-        if not out.get("success", True):
-            raise RuntimeError(f"{path}: {out.get('errorCode')} {out.get('errorMessage')}")
-        return out
-
-    def login(self) -> "ProjectXFeed":
-        user, key = os.environ.get("PROJECTX_USER"), os.environ.get("PROJECTX_API_KEY")
-        if not (user and key):
-            raise RuntimeError("set PROJECTX_USER and PROJECTX_API_KEY")
-        self._token = self._post("/api/Auth/loginKey", {"userName": user, "apiKey": key})["token"]
-        found = self._post("/api/Contract/search", {"searchText": self.symbol, "live": self.live})
-        self._contract = found["contracts"][0]["id"]
-        return self
+    def _get(self, path: str) -> dict:
+        from .broker import SECRET_PATH
+        if not SECRET_PATH.exists():
+            raise RuntimeError("broker not running: uv run python -m profit.broker --user <username>")
+        req = urllib.request.Request(self.url + path, headers={"X-Profit-Secret": SECRET_PATH.read_text().strip()})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
 
     def bars(self, start: datetime, end: datetime) -> pd.DataFrame:
-        if not self._token:
-            self.login()
-        body = {"contractId": self._contract, "live": self.live,
-                "startTime": start.astimezone(timezone.utc).isoformat(),
-                "endTime": end.astimezone(timezone.utc).isoformat(),
-                "unit": 2, "unitNumber": 1, "limit": 20_000, "includePartialBar": False}
-        raw = pd.DataFrame(self._post("/api/History/retrieveBars", body)["bars"])
+        q = f"/bars?start={start.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}&end={end.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        raw = pd.DataFrame(self._get(q)["bars"])
         raw["t"] = pd.to_datetime(raw["t"], utc=True)
         return _normalise(raw.sort_values("t"), self.cfg)
 
@@ -122,5 +103,5 @@ class ProjectXFeed:
 
     def session(self, day: date) -> pd.DataFrame:
         end = datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=22)
-        frame = self.bars(end - timedelta(hours=27), min(end, datetime.now(timezone.utc)))
+        frame = self.bars(end - timedelta(hours=54), min(end, datetime.now(timezone.utc)))
         return FrameFeed(frame, self.cfg).session(day)

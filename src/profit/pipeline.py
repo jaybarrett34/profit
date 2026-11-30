@@ -364,25 +364,58 @@ def step_shap(cfg=CFG, n=4000):
 
 
 # ---------------------------------------------------------------- export for the app
+def score_end_to_end(sig: pd.DataFrame, bars: pd.DataFrame, fills: pd.DataFrame, cfg=CFG) -> dict:
+    """2025 signals -> did the limit fill -> model bracket -> one position at a time -> account simulator."""
+    out = ART / "models"
+    real = fills.set_index(["t", "side", "offset"])
+    r = real.reindex(list(zip(sig["t"], sig["side"], sig["offset"])))
+    sig = sig.copy()
+    sig["filled"] = r["filled"].fillna(0).to_numpy()
+    sig["realised"] = np.where(sig["filled"] == 1, r["markout"].fillna(0).to_numpy(), 0.0)
+    sig["fill_bar"], sig["gbar"] = r["fill_bar"].to_numpy(), r["bar"].to_numpy()   # global bar indices
+    sig["price"] = r["price"].to_numpy()
+    keep = ["day", "t", "side", "offset", "dir", "regime", "p_long", "p_flat", "p_short", "p_fill", "mu", "ev",
+            "tp", "sl", "bracket_ev", "trade", "limit_rel", "tp_rel", "sl_rel", "realised"]
+    sig[keep].to_parquet(out / "public_signals.parquet")
+    e = sig[sig["trade"] & (sig["filled"] == 1)].copy()
+    e["fill_bar"], e["bar"] = e["fill_bar"].astype(int), e["gbar"].astype(int)
+    path = bracket_path(bars, e, e["tp"].astype(float).to_numpy(), e["sl"].astype(float).to_numpy(), cfg)
+    trades = non_overlapping(pd.concat([e[["bar", "t", "day", "side", "offset", "tp", "sl"]], path], axis=1)
+                             .sort_values("bar"))
+    trades[["t", "day", "side", "offset", "tp", "sl", "pnl", "mae"]].to_parquet(out / "trades_holdout_model.parquet")
+    rep = {"decisions": len(sig), "calls": int(sig["trade"].sum()), "filled_calls": int(len(e)),
+           "markout_ticks_per_filled_call": float(e["realised"].mean()),
+           "trades_non_overlapping": len(trades), "bracket_ticks_per_trade": float(trades["pnl"].mean()),
+           "win_rate": float((trades["pnl"] > 0).mean()),
+           "account_fixed_policy": monte_carlo(trade_days(trades), DayPolicy(), n_paths=3000, seed=cfg.seed)}
+    _, best_res, _ = best_policy(trade_days(trades), seed=cfg.seed)
+    rep["account_best_policy_in_sample_2025_for_reference"] = best_res
+    return rep
+
+
 def step_export(cfg=CFG):
-    """Ship what the app needs: fitted models, 2025 signals in relative ticks, holdout trades.
-    No raw prices leave artifacts/cache."""
+    """Ship the plug-and-play bundle and score it end to end on 2025.
+
+    brain.joblib = direction tree (with its regime clusterer), fill models, per-(side, offset)
+    markout averages, TP/SL model. No raw prices leave artifacts/cache."""
     from .feed import FrameFeed
     from .signals import Brain, signals
     out = ART / "models"
     out.mkdir(parents=True, exist_ok=True)
     fm, mm = joblib.load(CACHE / "fill_models.joblib"), joblib.load(CACHE / "markout_models.joblib")
+    dm = joblib.load(CACHE / "direction_models.joblib")
     tp = joblib.load(CACHE / "tpsl_model.joblib")
-    th = json.loads((ART / "policy_report.json").read_text())["threshold_from_oos"]
+    fills = pd.read_parquet(CACHE / "fills.parquet")
+    dev_f = fills[~holdout_mask(fills, cfg) & (fills["filled"] == 1)]
+    mu_table = {(int(a), int(b)): float(v) for (a, b), v in dev_f.groupby(["side", "offset"])["markout"].mean().items()}
     brain = {"fill": {"models": {k: fm["models"][k] for k in MEMBERS}, "pick": fm["pick"]},
              "markout": {"models": {mm["pick"]: mm["models"][mm["pick"]]}, "pick": mm["pick"]},
-             "tpsl": tp, "threshold": th}
+             "tpsl": tp, "threshold": 0.0, "direction": dm["models"]["tree"], "mu_table": mu_table}
     joblib.dump(brain, out / "brain.joblib", compress=3)
     b = Brain(**brain)
     bars = pd.read_parquet(CACHE / "bars.parquet")
-    feed = FrameFeed(bars[pd.to_datetime(bars["day"]) >= pd.Timestamp(cfg.splits.holdout_start) - pd.Timedelta(days=3)]
+    feed = FrameFeed(bars[pd.to_datetime(bars["day"]) >= pd.Timestamp(cfg.splits.holdout_start) - pd.Timedelta(days=4)]
                      .reset_index(drop=True), cfg)
-    ev_h = pd.read_parquet(CACHE / "ev_holdout.parquet").set_index(["t", "side", "offset"])["realised"]
     rows = []
     for day in feed.days():
         if pd.Timestamp(day) < pd.Timestamp(cfg.splits.holdout_start):
@@ -392,20 +425,120 @@ def step_export(cfg=CFG):
             sig["day"] = str(day)
             rows.append(sig)
     sig = pd.concat(rows, ignore_index=True)
-    key = list(zip(sig["t"], sig["side"], sig["offset"]))
-    sig["realised"] = ev_h.reindex(key).to_numpy()
-    keep = ["day", "t", "side", "offset", "p_fill", "mu", "ev", "tp", "sl", "bracket_ev", "trade",
-            "limit_rel", "tp_rel", "sl_rel", "realised"]
-    sig[keep].to_parquet(out / "public_signals.parquet")
-    for k in ("model", "fixed"):
-        t = pd.read_parquet(CACHE / f"trades_holdout_{k}.parquet")
-        t[["t", "day", "side", "offset", "tp", "sl", "pnl", "mae"]].to_parquet(out / f"trades_holdout_{k}.parquet")
-    log("export", len(sig), int(sig["trade"].sum()))
+    sig.to_parquet(CACHE / "signals_2025.parquet")
+    rep = score_end_to_end(sig, bars, fills, cfg)
+    save_json(rep, "plug_report.json")
+    log("export", json.dumps(rep, default=str)[:600])
 
 
 STEPS = {"dataset": step_dataset, "fill": step_fill, "markout": step_markout,
          "policy": step_policy, "tpsl": step_tpsl, "shap": step_shap,
          "export": step_export}
+
+
+
+# ---------------------------------------------------------------- direction (clusters -> tree, plus Darts)
+def _direction_scores(y, proba, pred, fwd, fee):
+    from sklearn.metrics import accuracy_score, f1_score, log_loss
+    act = pred != 0
+    pnl = np.where(act, pred * fwd - fee, 0.0)
+    return {"n": int(len(y)), "accuracy": float(accuracy_score(y, pred)),
+            "f1_macro": float(f1_score(y, pred, average="macro")),
+            "log_loss": float(log_loss(y, proba, labels=[-1, 0, 1])) if proba is not None else None,
+            "acts": int(act.sum()), "ticks_per_act": float(pnl[act].mean()) if act.any() else 0.0,
+            "hit_rate": float((pnl[act] > 0).mean()) if act.any() else 0.0}
+
+
+def darts_direction(train: pd.DataFrame, test: pd.DataFrame, h: int, cfg=CFG):
+    """Darts LightGBM forecaster on the decision-point return series with past covariates.
+    Forecasts the next h/5 five-minute returns; their sum's sign is the direction."""
+    from darts import TimeSeries
+    from darts.models import LightGBMModel
+    from .direction import CORE, ICT
+    steps = max(1, h // cfg.labels.decision_every)
+    both = pd.concat([train, test]).reset_index(drop=True)
+    ret = both["r5"].fillna(0.0).to_numpy(dtype="float32")
+    cov = both[CORE + ICT].fillna(0.0).to_numpy(dtype="float32")
+    target = TimeSeries.from_values(ret)
+    covs = TimeSeries.from_values(cov)
+    n_tr = len(train)
+    model = LightGBMModel(lags=12, lags_past_covariates=[-1], output_chunk_length=steps,
+                          random_state=cfg.seed, verbose=-1, n_estimators=200, learning_rate=0.05)
+    model.fit(target[:n_tr], past_covariates=covs[:n_tr])
+    fc = model.historical_forecasts(target, past_covariates=covs, start=n_tr, forecast_horizon=steps,
+                                    stride=1, retrain=False, last_points_only=False, verbose=False)
+    sums = np.array([f.values().sum() for f in fc])
+    # forecast made at point i covers i..i+steps-1, i.e. the move AFTER decision i-1
+    out = np.full(len(test), np.nan)
+    m = min(len(sums), len(test) - 1)
+    out[:m] = sums[1:m + 1] if len(sums) > m else np.r_[sums[1:], np.nan][:m]
+    return out
+
+
+def step_direction(cfg=CFG, h=15, k=None):
+    from sklearn.metrics import f1_score
+    from .direction import choose_k, direction_models, tree_rules
+    from .direction import direction_table
+    direction_table(pd.read_parquet(CACHE / "bars.parquet"), cfg).to_parquet(CACHE / "direction.parquet")
+    d = pd.read_parquet(CACHE / "direction.parquet").dropna(subset=[f"y{h}"]).reset_index(drop=True)
+    y_col, fwd_col = f"y{h}", f"fwd{h}"
+    fee = cfg.contract.fee_round_trip / cfg.contract.tick_value
+    hold = holdout_mask(d, cfg)
+    dev, test = d[~hold].reset_index(drop=True), d[hold].reset_index(drop=True)
+    pre = dev[pd.to_datetime(dev["day"]) < pd.Timestamp(cfg.splits.first_test)]
+    ks = choose_k(pre)
+    k = k or int(ks.loc[ks["silhouette"].idxmax(), "k"])
+    log("direction k", k, ks.round(3).to_dict("records"))
+    y = dev[y_col].astype(int).to_numpy()
+    best, tuning = {}, {}
+    for name, (pipe, grid) in direction_models(k, cfg.seed).items():
+        if grid:
+            gs = GridSearchCV(pipe, grid, cv=WalkForward(dev["day"].to_numpy(), last=4), scoring="f1_macro",
+                              n_jobs=1, refit=False).fit(dev, y)
+            best[name] = clone(pipe).set_params(**gs.best_params_)
+            tuning[name] = {"best": gs.best_params_, "cv": pd.DataFrame(gs.cv_results_)[
+                ["params", "mean_test_score", "std_test_score"]].to_dict("records")}
+        else:
+            best[name] = pipe
+        log("direction tuned", name, tuning.get(name, {}).get("best"))
+    oos = {n: [] for n in list(best) + ["darts_lgbm"]}
+    idx_all = []
+    for fold, (tr, te) in enumerate(WalkForward(dev["day"].to_numpy()).split()):
+        idx_all.append(te)
+        for name, m in best.items():
+            m = clone(m).fit(dev.iloc[tr], y[tr])
+            oos[name].append((m.predict(dev.iloc[te]), m.predict_proba(dev.iloc[te])))
+        s = darts_direction(dev.iloc[tr], dev.iloc[te], h, cfg)
+        pred = np.where(np.isnan(s), 0, np.sign(s)).astype(int)
+        oos["darts_lgbm"].append((pred, None))
+        log("direction fold", fold, len(tr), len(te))
+    te_all = np.concatenate(idx_all)
+    y_oos, fwd_oos = y[te_all], dev[fwd_col].to_numpy()[te_all]
+    rep = {"horizon_min": h, "k": k, "silhouette": ks.to_dict("records"), "tuning": tuning, "oos": {}, "holdout": {}}
+    for name, parts in oos.items():
+        pred = np.concatenate([p for p, _ in parts])
+        proba = None if parts[0][1] is None else np.vstack([q for _, q in parts])
+        rep["oos"][name] = _direction_scores(y_oos, proba, pred, fwd_oos, fee)
+    yh, fh = test[y_col].astype(int).to_numpy(), test[fwd_col].to_numpy()
+    final = {n: clone(m).fit(dev, y) for n, m in best.items()}
+    for name, m in final.items():
+        rep["holdout"][name] = _direction_scores(yh, m.predict_proba(test), m.predict(test), fh, fee)
+    s = darts_direction(dev, test, h, cfg)
+    rep["holdout"]["darts_lgbm"] = _direction_scores(yh, None, np.where(np.isnan(s), 0, np.sign(s)).astype(int), fh, fee)
+    # regime table: what each cluster does next, on training data vs 2025
+    reg = final["tree"].named_steps["regime"]
+    for part, frame in (("dev", dev), ("holdout", test)):
+        g = pd.DataFrame({"regime": reg.regime(frame), "fwd": frame[fwd_col].to_numpy()})
+        rep[f"regimes_{part}"] = g.groupby("regime")["fwd"].agg(["count", "mean", "std"]).round(2).reset_index().to_dict("records")
+    (ART / "strategies_tree.txt").write_text(tree_rules(final["tree"]))
+    joblib.dump({"models": final, "k": k, "h": h}, CACHE / "direction_models.joblib")
+    save_json(rep, "direction_report.json")
+    log("direction oos", {n: (round(v["f1_macro"], 3), round(v["ticks_per_act"], 2)) for n, v in rep["oos"].items()})
+    log("direction holdout", {n: (round(v["f1_macro"], 3), round(v["ticks_per_act"], 2)) for n, v in rep["holdout"].items()})
+    return rep
+
+
+STEPS["direction"] = step_direction
 
 if __name__ == "__main__":
     ART.mkdir(exist_ok=True)

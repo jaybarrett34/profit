@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "joblib>=1.6.0",
+    "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pandas>=3.1.1",
@@ -15,6 +16,7 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "shap>=0.54.1",
     "streamlit>=1.67.0",
+    "u8darts>=0.30",
     "xgboost>=3.4.1",
 ]
 

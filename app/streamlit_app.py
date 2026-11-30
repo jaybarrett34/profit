@@ -87,8 +87,8 @@ def draw(bars: pd.DataFrame | None, table: pd.DataFrame, items: list[dict], rela
 def chart_tab():
     left, right = st.columns([1, 3])
     with left:
-        sources = (["Public demo (2025, relative ticks)"] if PUBLIC else
-                   ["Replay 2025 holdout", "Upload chart CSV", "ProjectX (TopstepX)"])
+        sources = (["Public demo (2025, relative ticks)", "Upload chart CSV"] if PUBLIC else
+                   ["Replay 2025 holdout", "Upload chart CSV", "TopstepX via local broker"])
         src = st.radio("Chart feed", sources)
         script_text = st.text_area("Overlay script", DEFAULT_SCRIPT, height=300,
                                    help="YAML. Expressions can use any signal column and the inputs.")
@@ -108,12 +108,14 @@ def chart_tab():
                 from profit.feed import CSVFeed
                 up = left.file_uploader("CSV with t,o,h,l,c,v (UTC)", type="csv")
                 if not up:
-                    st.info("Upload a 1-minute chart export to run the model on it.")
+                    st.info("Upload 1-minute bars (t,o,h,l,c,v, UTC) to run the model. Make one locally with "
+                            "`uv run python -m profit.fetch --day YYYY-MM-DD --out mnq.csv`; include the "
+                            "30 hours before the session.")
                     return
                 feed = CSVFeed(up)
             else:
-                from profit.feed import ProjectXFeed
-                feed = ProjectXFeed()
+                from profit.feed import BrokerFeed
+                feed = BrokerFeed()
             day = left.selectbox("Trading day", feed.days()[::-1])
             bars = feed.session(day)
             table = signals(bars, day, brain())
@@ -130,7 +132,8 @@ def chart_tab():
         trades = table[table["trade"]] if "trade" in table else table
         st.caption(f"{len(table)} decisions, {len(trades)} above the EV threshold. "
                    "EV is fill probability x expected ticks after fees, from the walk-forward-tuned models.")
-        cols = [c for c in ["t", "side", "offset", "p_fill", "mu", "ev", "tp", "sl", "realised"] if c in table]
+        cols = [c for c in ["t", "dir", "regime", "p_long", "p_short", "side", "offset", "p_fill", "mu", "ev", "tp", "sl",
+                             "realised"] if c in table]
         st.dataframe(trades[cols].round({c: 3 for c in cols if c != "t"}), use_container_width=True, hide_index=True)
         if not relative and len(trades):
             explain(trades)
@@ -158,15 +161,13 @@ def rules_tab():
     r = DEFAULT.rules
     st.caption(f"Target ${r.profit_target:,.0f}, trailing max loss ${r.max_loss:,.0f} on open P&L, "
                f"daily loss ${r.daily_loss:,.0f}, best day under {r.consistency:.0%} of target, flat by 15:05 CT.")
-    rep = report("tpsl_report.json").get("account", {})
-    which = st.radio("Brackets", ["model", "fixed"], horizontal=True,
-                     format_func={"model": "Model-chosen TP/SL", "fixed": "One fixed TP/SL"}.get)
-    path = MODELS / f"trades_holdout_{which}.parquet"
+    rep = report("plug_report.json")
+    path = MODELS / "trades_holdout_model.parquet"
     if not path.exists():
         st.info("Run the pipeline to produce holdout trades.")
         return
     trades = pd.read_parquet(path)
-    chosen = DayPolicy(**rep.get(which, {}).get("chosen_on_2024", {}).get("policy", {}))
+    chosen = DayPolicy()
     c = st.columns(4)
     pol = DayPolicy(
         contracts=c[0].slider("Micros", 1, 10, chosen.contracts),
@@ -182,7 +183,8 @@ def rules_tab():
     m[3].metric("Median days to pass", mc["median_days_to_pass"] or "n/a")
     st.caption(f"{len(trades)} non-overlapping 2025 trades, mean {trades['pnl'].mean():+.2f} ticks net, "
                f"win rate {(trades['pnl'] > 0).mean():.0%}. Days are resampled with replacement. "
-               f"Defaults are the policy chosen on 2024, never on 2025.")
+               f"Trades are 2025 calls by the direction tree that filled, with the model's TP/SL. "
+               f"Defaults are a fixed policy set before looking at 2025.")
 
 
 def results_tab():
@@ -197,10 +199,19 @@ def results_tab():
         p = ART / "figures" / f
         if p.exists():
             st.image(str(p))
-    pol = report("policy_report.json")
-    if pol:
-        st.subheader("Limit placement policy")
-        st.json({k: pol[k] for k in ("threshold_from_oos", "fixed_baseline", "holdout_model", "holdout_fixed_baseline")})
+    d = report("direction_report.json")
+    if d:
+        st.subheader(f"Direction over {d['horizon_min']} min (regimes: {d['k']} clusters)")
+        rows = [{"model": k, "split": s, **v} for s in ("oos", "holdout") for k, v in d[s].items()]
+        st.dataframe(pd.DataFrame(rows).round(3), use_container_width=True, hide_index=True)
+        p = ART / "strategies_tree.txt"
+        if p.exists():
+            st.caption("The tree's rules, i.e. the strategies (1 = long, -1 = short, 0 = flat):")
+            st.code(p.read_text(), language="text")
+    plug = report("plug_report.json")
+    if plug:
+        st.subheader("End to end on 2025")
+        st.json(plug)
 
 
 st.title("Profit")

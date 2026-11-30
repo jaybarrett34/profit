@@ -25,6 +25,8 @@ class Brain:
     tpsl: dict
     threshold: float
     max_sl: float | None = None
+    direction: object | None = None              # Pipeline: Regime -> DecisionTree, says -1 / 0 / +1
+    mu_table: dict | None = None                 # (side, offset) -> mean markout on training fills
 
     @classmethod
     def load(cls, folder: Path = MODEL_DIR) -> "Brain":
@@ -37,7 +39,11 @@ class Brain:
             return np.mean([models[k].predict_proba(X)[:, 1] for k in ("logit", "rf", "xgb")], axis=0)
         return models[self.fill["pick"]].predict_proba(X)[:, 1]
 
-    def mu(self, X: pd.DataFrame) -> np.ndarray:
+    def mu(self, X: pd.DataFrame, side=None, offset=None) -> np.ndarray:
+        """Expected ticks after a fill. With a mu_table this is the training average for that
+        (side, offset): the return models showed no skill beyond it, so we shrink all the way."""
+        if self.mu_table is not None and side is not None:
+            return np.array([self.mu_table.get((int(s), int(o)), 0.0) for s, o in zip(side, offset)])
         return self.markout["models"][self.markout["pick"]].predict(X)
 
 
@@ -60,21 +66,46 @@ def candidates(bars: pd.DataFrame, day, cfg: Config = DEFAULT) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def directions(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.DataFrame:
+    """Direction call (-1/0/+1), its probabilities and the regime id per decision bar."""
+    from .direction import direction_table
+    d = direction_table(bars, cfg)
+    d = d[d["day"] == day].reset_index(drop=True)
+    if d.empty or brain.direction is None:
+        return d
+    proba = brain.direction.predict_proba(d)
+    d["dir"] = brain.direction.predict(d)
+    d["p_short"], d["p_flat"], d["p_long"] = proba[:, 0], proba[:, 1], proba[:, 2]
+    d["regime"] = brain.direction.named_steps["regime"].regime(d)
+    return d[["bar", "dir", "p_short", "p_flat", "p_long", "regime"]]
+
+
 def signals(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.DataFrame:
-    """One row per decision: the best limit and its bracket. `trade` marks EV above threshold."""
+    """One row per decision: direction, the best limit on that side and its bracket.
+
+    With a direction model, `trade` = the model calls long or short; the limit offset maximises
+    P(fill) x expected ticks on that side. Without one, the old rule: best EV over both sides."""
     cand = candidates(bars, day, cfg)
     if cand.empty:
         return cand
     X = design(cand)
-    cand["p_fill"], cand["mu"] = brain.p_fill(X), brain.mu(X)
+    cand["p_fill"] = brain.p_fill(X)
+    cand["mu"] = brain.mu(X, cand["side"], cand["offset"])
     cand["ev"] = cand["p_fill"] * cand["mu"]
-    best = cand.loc[cand.groupby("bar")["ev"].idxmax()].sort_values("bar").reset_index(drop=True)
+    if brain.direction is not None:
+        dirs = directions(bars, day, brain, cfg)
+        cand = cand.merge(dirs, on="bar", how="left")
+        cand["dir"] = cand["dir"].fillna(0).astype(int)
+        on_side = cand[(cand["side"] == cand["dir"]) | (cand["dir"] == 0)]
+        best = on_side.loc[on_side.groupby("bar")["ev"].idxmax()].sort_values("bar").reset_index(drop=True)
+    else:
+        best = cand.loc[cand.groupby("bar")["ev"].idxmax()].sort_values("bar").reset_index(drop=True)
     tp, sl, ev_b = choose(score_grid(brain.tpsl["model"], best, cfg), brain.max_sl, cfg)
     tick = cfg.contract.tick
     best["tp"], best["sl"], best["bracket_ev"] = tp, sl, ev_b
     best["tp_price"] = best["price"] + best["side"] * tp * tick
     best["sl_price"] = best["price"] - best["side"] * sl * tick
-    best["trade"] = best["ev"] > brain.threshold
+    best["trade"] = (best["dir"] != 0) if "dir" in best else best["ev"] > brain.threshold
     # relative levels, for displays that must not show raw prices
     best["limit_rel"] = -best["side"] * best["offset"]
     best["tp_rel"] = best["limit_rel"] + best["side"] * tp
