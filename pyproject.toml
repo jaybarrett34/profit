@@ -1,0 +1,33 @@
+[project]
+name = "profit"
+version = "0.1.0"
+description = "MIS 545 team Profit: limit-order placement and prop-rule-aware TP/SL for MNQ"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "joblib>=1.6.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.1",
+    "plotly>=7.2.0",
+    "pyarrow>=26.0.1",
+    "pyyaml>=6.0.4",
+    "scikit-learn>=1.9.1",
+    "shap>=0.54.1",
+    "streamlit>=1.67.0",
+    "xgboost>=3.4.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/profit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

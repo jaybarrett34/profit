@@ -1,0 +1,129 @@
+{
+  "validation_2024": {
+    "model_mean_ticks": -2.8543027505289467,
+    "fixed_pair": [
+      48,
+      8
+    ],
+    "fixed_mean_ticks": -2.7371648393921917,
+    "n_val_entries": 10398,
+    "grid_mean_val": {
+      "8": {
+        "8": -6.561,
+        "12": -5.887,
+        "16": -5.263,
+        "24": -4.297,
+        "32": -3.633,
+        "48": -2.737
+      },
+      "12": {
+        "8": -8.0,
+        "12": -7.013,
+        "16": -6.185,
+        "24": -4.852,
+        "32": -3.976,
+        "48": -2.874
+      },
+      "16": {
+        "8": -8.912,
+        "12": -7.702,
+        "16": -6.718,
+        "24": -5.178,
+        "32": -4.148,
+        "48": -2.985
+      },
+      "24": {
+        "8": -9.859,
+        "12": -8.453,
+        "16": -7.25,
+        "24": -5.484,
+        "32": -4.317,
+        "48": -2.992
+      },
+      "32": {
+        "8": -9.979,
+        "12": -8.404,
+        "16": -7.118,
+        "24": -5.213,
+        "32": -4.055,
+        "48": -2.648
+      },
+      "48": {
+        "8": -9.641,
+        "12": -8.04,
+        "16": -6.855,
+        "24": -5.196,
+        "32": -4.201,
+        "48": -2.708
+      }
+    }
+  },
+  "account": {
+    "model": {
+      "chosen_on_2024": {
+        "policy": {
+          "contracts": 1,
+          "daily_stop": 200.0,
+          "daily_take": 300.0,
+          "max_trades": 3
+        },
+        "p_pass": 0.0,
+        "p_fail": 0.0,
+        "p_open": 1.0,
+        "median_days_to_pass": null,
+        "n_days_pool": 165
+      },
+      "holdout_2025": {
+        "policy": {
+          "contracts": 1,
+          "daily_stop": 200.0,
+          "daily_take": 300.0,
+          "max_trades": 3
+        },
+        "p_pass": 0.0,
+        "p_fail": 0.0,
+        "p_open": 1.0,
+        "median_days_to_pass": null,
+        "n_days_pool": 193
+      },
+      "holdout_trade_stats": {
+        "n": 2789,
+        "mean_ticks": -6.349128719971319,
+        "win_rate": 0.07350304768734313
+      }
+    },
+    "fixed": {
+      "chosen_on_2024": {
+        "policy": {
+          "contracts": 1,
+          "daily_stop": 200.0,
+          "daily_take": 300.0,
+          "max_trades": 3
+        },
+        "p_pass": 0.0,
+        "p_fail": 0.0,
+        "p_open": 1.0,
+        "median_days_to_pass": null,
+        "n_days_pool": 165
+      },
+      "holdout_2025": {
+        "policy": {
+          "contracts": 1,
+          "daily_stop": 200.0,
+          "daily_take": 300.0,
+          "max_trades": 3
+        },
+        "p_pass": 0.0,
+        "p_fail": 0.0,
+        "p_open": 1.0,
+        "median_days_to_pass": null,
+        "n_days_pool": 193
+      },
+      "holdout_trade_stats": {
+        "n": 2790,
+        "mean_ticks": -5.86709677419355,
+        "win_rate": 0.06451612903225806
+      }
+    }
+  }
+}

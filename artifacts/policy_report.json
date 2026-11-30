@@ -1,0 +1,123 @@
+{
+  "threshold_from_oos": 5.0,
+  "fixed_baseline": {
+    "side": 1,
+    "offset": 64
+  },
+  "holdout_model": {
+    "threshold": 5.0,
+    "decisions": 2861.0,
+    "fills": 2822.0,
+    "ticks_per_fill": -4.067172218284915,
+    "total_ticks": -11477.560000000027
+  },
+  "holdout_fixed_baseline": {
+    "decisions": 18430,
+    "fills": 10457,
+    "ticks_per_fill": 2.1202639380319357,
+    "total_ticks": 22171.59999999997
+  },
+  "holdout_fixed_offset_both_sides_ticks_per_fill": -0.18563696114440834,
+  "oos_table": [
+    {
+      "threshold": -Infinity,
+      "decisions": 37037,
+      "fills": 12158,
+      "ticks_per_fill": -0.6192498766244603,
+      "total_ticks": -7528.840000000159
+    },
+    {
+      "threshold": 0.0,
+      "decisions": 9329,
+      "fills": 7641,
+      "ticks_per_fill": -0.5912419840335149,
+      "total_ticks": -4517.680000000066
+    },
+    {
+      "threshold": 0.5,
+      "decisions": 5909,
+      "fills": 5499,
+      "ticks_per_fill": -1.92753591562103,
+      "total_ticks": -10599.520000000046
+    },
+    {
+      "threshold": 1.0,
+      "decisions": 4538,
+      "fills": 4312,
+      "ticks_per_fill": -2.499480519480529,
+      "total_ticks": -10777.760000000035
+    },
+    {
+      "threshold": 2.0,
+      "decisions": 3054,
+      "fills": 2947,
+      "ticks_per_fill": -2.8627621309806703,
+      "total_ticks": -8436.560000000036
+    },
+    {
+      "threshold": 3.0,
+      "decisions": 2177,
+      "fills": 2111,
+      "ticks_per_fill": -1.8637044054950334,
+      "total_ticks": -3934.2800000000107
+    },
+    {
+      "threshold": 5.0,
+      "decisions": 1250,
+      "fills": 1227,
+      "ticks_per_fill": 0.7343439282803411,
+      "total_ticks": 901.0399999999781
+    }
+  ],
+  "holdout_table": [
+    {
+      "threshold": -Infinity,
+      "decisions": 18430,
+      "fills": 9045,
+      "ticks_per_fill": -3.1550690989497014,
+      "total_ticks": -28537.600000000042
+    },
+    {
+      "threshold": 0.0,
+      "decisions": 7613,
+      "fills": 7072,
+      "ticks_per_fill": -3.2932070135746687,
+      "total_ticks": -23289.560000000056
+    },
+    {
+      "threshold": 0.5,
+      "decisions": 6444,
+      "fills": 6183,
+      "ticks_per_fill": -2.849885169011815,
+      "total_ticks": -17620.84000000005
+    },
+    {
+      "threshold": 1.0,
+      "decisions": 5693,
+      "fills": 5497,
+      "ticks_per_fill": -1.2173112606876562,
+      "total_ticks": -6691.56000000004
+    },
+    {
+      "threshold": 2.0,
+      "decisions": 4642,
+      "fills": 4525,
+      "ticks_per_fill": -0.16861878453039447,
+      "total_ticks": -763.0000000000327
+    },
+    {
+      "threshold": 3.0,
+      "decisions": 3899,
+      "fills": 3824,
+      "ticks_per_fill": -0.5207949790795062,
+      "total_ticks": -1991.5200000000373
+    },
+    {
+      "threshold": 5.0,
+      "decisions": 2861,
+      "fills": 2822,
+      "ticks_per_fill": -4.067172218284915,
+      "total_ticks": -11477.560000000027
+    }
+  ]
+}
