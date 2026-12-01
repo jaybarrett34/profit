@@ -47,11 +47,13 @@ class Brain:
         return self.markout["models"][self.markout["pick"]].predict(X)
 
 
-def candidates(bars: pd.DataFrame, day, cfg: Config = DEFAULT) -> pd.DataFrame:
+def candidates(bars: pd.DataFrame, day, cfg: Config = DEFAULT, idx: np.ndarray | None = None) -> pd.DataFrame:
     """Every (decision, side, offset) for one trading day, features only (no future bars)."""
     feats = bar_features(bars, cfg)
-    idx = decision_index(bars, cfg)
-    idx = idx[bars["day"].to_numpy()[idx] == day]
+    if idx is None:
+        idx = decision_index(bars, cfg)
+        idx = idx[bars["day"].to_numpy()[idx] == day]
+    idx = np.asarray(idx)
     frames = []
     for side in (1, -1):
         base = side_adjust(feats.iloc[idx].reset_index(drop=True), np.full(len(idx), side))
@@ -66,10 +68,11 @@ def candidates(bars: pd.DataFrame, day, cfg: Config = DEFAULT) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
-def directions(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.DataFrame:
+def directions(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT,
+               idx: np.ndarray | None = None) -> pd.DataFrame:
     """Direction call (-1/0/+1), its probabilities and the regime id per decision bar."""
     from .direction import direction_table
-    d = direction_table(bars, cfg)
+    d = direction_table(bars, cfg, idx=idx)
     d = d[d["day"] == day].reset_index(drop=True)
     if d.empty or brain.direction is None:
         return d
@@ -80,12 +83,13 @@ def directions(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> 
     return d[["bar", "dir", "p_short", "p_flat", "p_long", "regime"]]
 
 
-def signals(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.DataFrame:
+def signals(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT,
+            idx: np.ndarray | None = None) -> pd.DataFrame:
     """One row per decision: direction, the best limit on that side and its bracket.
 
     With a direction model, `trade` = the model calls long or short; the limit offset maximises
     P(fill) x expected ticks on that side. Without one, the old rule: best EV over both sides."""
-    cand = candidates(bars, day, cfg)
+    cand = candidates(bars, day, cfg, idx)
     if cand.empty:
         return cand
     X = design(cand)
@@ -93,7 +97,7 @@ def signals(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.
     cand["mu"] = brain.mu(X, cand["side"], cand["offset"])
     cand["ev"] = cand["p_fill"] * cand["mu"]
     if brain.direction is not None:
-        dirs = directions(bars, day, brain, cfg)
+        dirs = directions(bars, day, brain, cfg, idx)
         cand = cand.merge(dirs, on="bar", how="left")
         cand["dir"] = cand["dir"].fillna(0).astype(int)
         on_side = cand[(cand["side"] == cand["dir"]) | (cand["dir"] == 0)]
@@ -111,3 +115,10 @@ def signals(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT) -> pd.
     best["tp_rel"] = best["limit_rel"] + best["side"] * tp
     best["sl_rel"] = best["limit_rel"] - best["side"] * sl
     return best
+
+
+def latest(bars: pd.DataFrame, brain: Brain, cfg: Config = DEFAULT) -> pd.Series:
+    """The call for the last bar on the chart, whatever its time: what to do right now."""
+    i = np.array([len(bars) - 1])
+    day = bars["day"].iloc[-1]
+    return signals(bars, day, brain, cfg, idx=i).iloc[0]

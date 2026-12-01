@@ -82,17 +82,40 @@ def draw(bars: pd.DataFrame | None, table: pd.DataFrame, items: list[dict], rela
 def chart_tab():
     left, right = st.columns([1, 3])
     with left:
-        seed = st.number_input("Session seed", 0, 10_000, 7,
-                               help="Bars are a made-up Monte Carlo session; each seed is a different day.")
+        src = st.radio("Bars", ["Upload a CSV", "Synthetic session (Monte Carlo)"],
+                       help="CSV: a chart export, or a rough CSV read off a chart screenshot.")
         with st.expander("Overlay script"):
             script_text = st.text_area("YAML", DEFAULT_SCRIPT, height=300, label_visibility="collapsed")
-    bars, relative = None, False
+    bars, relative, now = None, False, None
     try:
-        from profit.signals import signals
-        day = pd.Timestamp("2026-11-30").date()
-        bars = synth_bars(int(seed))
-        table = signals(bars, day, brain())
-        bars = bars[bars["day"] == day]
+        from profit.signals import latest, signals
+        if src.startswith("Synthetic"):
+            seed = left.number_input("Session seed", 0, 10_000, 7,
+                                     help="Bars are a made-up Monte Carlo session; each seed is a different day.")
+            day = pd.Timestamp("2026-11-30").date()
+            bars = synth_bars(int(seed))
+            table = signals(bars, day, brain())
+            bars = bars[bars["day"] == day]
+            note = "Bars are synthetic (fat tails, volatility clustering, intraday U shape), not market data."
+        else:
+            from profit.feed import CSVFeed
+            up = left.file_uploader("CSV: time, open, high, low, close, volume", type="csv")
+            tz = left.selectbox("Times in the file are", ["America/Phoenix", "America/Chicago", "America/New_York", "UTC"],
+                                help="TopstepX shows your computer's local time.")
+            rough = left.checkbox("Rough input (screenshot): allow 5-min bars, make up warm-up history", value=True)
+            if not up:
+                st.info("Upload bars to place limits on them. A CSV read off a chart screenshot is fine.")
+                return
+            feed = CSVFeed(up, tz=tz, allow_coarse=rough, pad=1800 if rough else 0)
+            full = feed.bars
+            now = latest(full, brain())
+            day = full["day"].iloc[-1]
+            table = signals(full, day, brain())
+            real = full[~full["padded"]] if "padded" in full else full
+            bars = real[real["day"] == day]
+            table = table[table["t"] >= bars["t"].iloc[0]] if len(table) else table
+            note = ("Warm-up history before your first bar is made up; the bars you uploaded are drawn."
+                    if rough else "Bars as uploaded.")
         items = Script.parse(script_text).run(table) if len(table) else []
     except OverlayError as e:
         st.error(f"Overlay script: {e}")
@@ -101,11 +124,12 @@ def chart_tab():
         st.error(f"{type(e).__name__}: {e}")
         return
     with right:
+        if now is not None:
+            show_now(now)
         st.plotly_chart(draw(bars, table, items, relative), use_container_width=True)
         trades = table[table["trade"]] if "trade" in table else table
-        st.caption(f"{len(table)} decisions, {len(trades)} called long or short. Bars are synthetic "
-                   "(fat tails, volatility clustering, intraday U shape), not market data; the limits, fill "
-                   "odds and TP/SL drawn on them come from the real trained model.")
+        st.caption(f"{len(table)} decisions on the 5-minute grid, {len(trades)} called long or short. {note} "
+                   "The limits, fill odds and TP/SL come from the trained model.")
         cols = [c for c in ["t", "dir", "regime", "p_long", "p_short", "side", "offset", "p_fill", "mu", "ev", "tp", "sl",
                              "realised"] if c in table]
         st.dataframe(trades[cols].round({c: 3 for c in cols if c != "t"}), use_container_width=True, hide_index=True)
@@ -113,6 +137,26 @@ def chart_tab():
             explain(trades)
         with st.expander("Model results (walk-forward and 2025 holdout)"):
             results_tab()
+
+
+def show_now(r: pd.Series):
+    """The call for the last bar on the uploaded chart."""
+    call = {1: "LONG", -1: "SHORT", 0: "FLAT (no trade)"}[int(r["dir"])]
+    st.subheader(f"Right now: {call}")
+    c = st.columns(5)
+    if int(r["dir"]) == 0:
+        c[0].metric("Last close", f"{r['close']:.2f}")
+        c[1].metric("P(long) / P(short)", f"{r['p_long']:.0%} / {r['p_short']:.0%}")
+        st.caption("The tree calls this flat. Nearest setup if you forced it: "
+                   f"{'buy' if r['side'] > 0 else 'sell'} limit {r['price']:.2f}.")
+        return
+    c[0].metric("Limit", f"{r['price']:.2f}", f"{r['offset']:.0f} ticks from {r['close']:.2f}")
+    c[1].metric("Fill chance (15 min)", f"{r['p_fill']:.0%}")
+    c[2].metric("Take profit", f"{r['tp_price']:.2f}", f"{r['tp']:.0f} ticks")
+    c[3].metric("Stop", f"{r['sl_price']:.2f}", f"-{r['sl']:.0f} ticks")
+    c[4].metric("Expected", f"{r['ev']:+.2f} ticks")
+    st.caption("Expected value is negative for nearly every setup after fees. Treat this as the model's "
+               "opinion, not a trade recommendation.")
 
 
 def explain(trades: pd.DataFrame):

@@ -85,11 +85,12 @@ def window_returns(df: pd.DataFrame, feats: pd.DataFrame, idx: np.ndarray, cfg: 
     return r1[cols] / atr[idx][:, None]
 
 
-def direction_table(df: pd.DataFrame, cfg: Config = DEFAULT, flat_scale: float = 4.0) -> pd.DataFrame:
+def direction_table(df: pd.DataFrame, cfg: Config = DEFAULT, flat_scale: float = 4.0,
+                    idx: np.ndarray | None = None) -> pd.DataFrame:
     """One row per decision: core + ICT features, the return window, and forward-move labels."""
     feats = bar_features(df, cfg)
     ict = ict_features(df, feats, cfg)
-    idx = decision_index(df, cfg)
+    idx = decision_index(df, cfg) if idx is None else np.asarray(idx)
     seg, mod, c = df["segment"].to_numpy(), df["mod"].to_numpy(), df["c"].to_numpy(float)
     flat = minutes(cfg.session.flat_by)
     out = pd.concat([feats.iloc[idx][CORE].reset_index(drop=True),

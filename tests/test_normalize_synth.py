@@ -61,3 +61,23 @@ def test_synthetic_session_runs_through_the_saved_model():
     day = pd.Timestamp("2026-11-30").date()
     out = signals(SynthFeed(str(day), 1).session(day), day, Brain.load())
     assert len(out) == 73 and out["p_fill"].between(0, 1).all()
+
+
+def test_screenshot_csv_gets_upsampled_padded_and_a_latest_call():
+    import io
+    from pathlib import Path
+    from profit.feed import CSVFeed
+    csv = ("time,open,high,low,close,volume\n"
+           "2026-11-30 10:00,21010.25,21022.00,21005.50,21018.75,900\n"
+           "2026-11-30 10:05,21018.75,21030.50,21012.00,21027.25,850\n"
+           "2026-11-30 10:10,21027.25,21031.00,21008.25,21011.50,1200\n")
+    feed = CSVFeed(io.StringIO(csv), tz="America/Phoenix", allow_coarse=True, pad=600)
+    real = feed.bars[~feed.bars["padded"]]
+    assert len(real) == 15                                         # 3 five-minute bars -> 15 one-minute bars
+    assert real["h"].max() == 21031.0 and real["l"].min() == 21005.5
+    assert real["v"].sum() == pytest.approx(2950)
+    assert feed.bars["padded"].iloc[599] and feed.bars["o"].iloc[600] == 21010.25
+    if (Path(__file__).resolve().parents[1] / "artifacts/models/brain.joblib").exists():
+        from profit.signals import Brain, latest
+        now = latest(feed.bars, Brain.load())
+        assert now["close"] == 21011.5 and now["dir"] in (-1, 0, 1)

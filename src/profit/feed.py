@@ -31,9 +31,13 @@ class Feed(Protocol):
     def days(self) -> list[date]: ...
 
 
-def _normalise(df, cfg: Config, tz: str | None = None) -> pd.DataFrame:
-    from .normalize import to_bars
-    return with_clock(to_bars(df, tz), cfg)
+def _normalise(df, cfg: Config, tz: str | None = None, allow_coarse: bool = False,
+               pad: int = 0) -> pd.DataFrame:
+    from .normalize import pad_history, to_bars
+    bars = to_bars(df, tz, allow_coarse)
+    if pad:
+        bars = pad_history(bars, pad)
+    return with_clock(bars, cfg)
 
 
 @dataclass
@@ -63,9 +67,12 @@ def ReplayFeed(path: Path | str, cfg: Config = DEFAULT, since: str | None = None
     return FrameFeed(bars, cfg)
 
 
-def CSVFeed(source: str | Path | io.IOBase, cfg: Config = DEFAULT, tz: str | None = None) -> FrameFeed:
-    """Any chart export; see normalize.to_bars for what it tolerates. `tz` for naive local stamps."""
-    return FrameFeed(_normalise(pd.read_csv(source), cfg, tz), cfg)
+def CSVFeed(source: str | Path | io.IOBase, cfg: Config = DEFAULT, tz: str | None = None,
+            allow_coarse: bool = False, pad: int = 0) -> FrameFeed:
+    """Any chart export; see normalize.to_bars for what it tolerates. `tz` for naive local stamps.
+    For rough input (a chart read off a screenshot): allow_coarse upsamples 5-minute bars, and
+    pad > 0 prepends that many minutes of made-up history for the features' warm-up."""
+    return FrameFeed(_normalise(pd.read_csv(source), cfg, tz, allow_coarse, pad), cfg)
 
 
 def SynthFeed(day: str, seed: int = 0, cfg: Config = DEFAULT) -> FrameFeed:
