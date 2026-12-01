@@ -88,7 +88,7 @@ def chart_tab():
             script_text = st.text_area("YAML", DEFAULT_SCRIPT, height=300, label_visibility="collapsed")
     bars, relative, now = None, False, None
     try:
-        from profit.signals import latest, signals
+        from profit.signals import every_bar, latest, signals
         if src.startswith("Synthetic"):
             seed = left.number_input("Session seed", 0, 10_000, 7,
                                      help="Bars are a made-up Monte Carlo session; each seed is a different day.")
@@ -109,11 +109,8 @@ def chart_tab():
             feed = CSVFeed(up, tz=tz, allow_coarse=rough, pad=1800 if rough else 0)
             full = feed.bars
             now = latest(full, brain())
-            day = full["day"].iloc[-1]
-            table = signals(full, day, brain())
-            real = full[~full["padded"]] if "padded" in full else full
-            bars = real[real["day"] == day]
-            table = table[table["t"] >= bars["t"].iloc[0]] if len(table) else table
+            table = signals(full, full["day"].iloc[-1], brain(), idx=every_bar(full))
+            bars = full[~full["padded"]] if "padded" in full else full
             note = ("Warm-up history before your first bar is made up; the bars you uploaded are drawn."
                     if rough else "Bars as uploaded.")
         items = Script.parse(script_text).run(table) if len(table) else []
@@ -145,11 +142,8 @@ def show_now(r: pd.Series):
     st.subheader(f"Right now: {call}")
     c = st.columns(5)
     if int(r["dir"]) == 0:
-        c[0].metric("Last close", f"{r['close']:.2f}")
-        c[1].metric("P(long) / P(short)", f"{r['p_long']:.0%} / {r['p_short']:.0%}")
-        st.caption("The tree calls this flat. Nearest setup if you forced it: "
-                   f"{'buy' if r['side'] > 0 else 'sell'} limit {r['price']:.2f}.")
-        return
+        st.caption(f"The tree calls this flat (P long {r['p_long']:.0%}, P short {r['p_short']:.0%}). "
+                   "If you took the nearest setup anyway, it would be:")
     c[0].metric("Limit", f"{r['price']:.2f}", f"{r['offset']:.0f} ticks from {r['close']:.2f}")
     c[1].metric("Fill chance (15 min)", f"{r['p_fill']:.0%}")
     c[2].metric("Take profit", f"{r['tp_price']:.2f}", f"{r['tp']:.0f} ticks")

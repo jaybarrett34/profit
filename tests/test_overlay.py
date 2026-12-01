@@ -19,7 +19,7 @@ def table():
 def test_default_script_selects_only_tradeable_rows(table):
     items = Script.parse(DEFAULT_SCRIPT).run(table)
     marker = next(i for i in items if i["type"] == "marker")
-    assert list(marker["y"]) == [100.0, 103.0]               # row 1 fails min_fill, row 2 not a trade
+    assert list(marker["y"]) == [100.0, 101.0, 103.0]        # row 2 is not a trade
     assert marker["text"][0].startswith("BUY 8t  fill 90%")
 
 

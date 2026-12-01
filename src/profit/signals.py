@@ -73,7 +73,8 @@ def directions(bars: pd.DataFrame, day, brain: Brain, cfg: Config = DEFAULT,
     """Direction call (-1/0/+1), its probabilities and the regime id per decision bar."""
     from .direction import direction_table
     d = direction_table(bars, cfg, idx=idx)
-    d = d[d["day"] == day].reset_index(drop=True)
+    if idx is None:
+        d = d[d["day"] == day].reset_index(drop=True)
     if d.empty or brain.direction is None:
         return d
     proba = brain.direction.predict_proba(d)
@@ -122,3 +123,12 @@ def latest(bars: pd.DataFrame, brain: Brain, cfg: Config = DEFAULT) -> pd.Series
     i = np.array([len(bars) - 1])
     day = bars["day"].iloc[-1]
     return signals(bars, day, brain, cfg, idx=i).iloc[0]
+
+
+def every_bar(bars: pd.DataFrame, step: int = 5) -> np.ndarray:
+    """Decision points on every `step`-minute bar of an uploaded chart (not padding), any session.
+    The model was trained on 08:30-14:30 CT; outside that it still answers, just out of its range."""
+    keep = bars["mod"].to_numpy() % step == 0
+    if "padded" in bars:
+        keep &= ~bars["padded"].to_numpy(bool)
+    return np.flatnonzero(keep)

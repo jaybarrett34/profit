@@ -141,7 +141,7 @@ class Script:
 DEFAULT_SCRIPT = """\
 name: profit-limit-ladder
 inputs:
-  min_fill: 0.25
+  min_fill: 0.0
 plots:
   - type: marker
     when: trade and p_fill > min_fill
