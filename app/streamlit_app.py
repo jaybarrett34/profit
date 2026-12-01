@@ -38,8 +38,10 @@ def brain():
 
 
 @st.cache_data
-def public_signals() -> pd.DataFrame:
-    return pd.read_parquet(MODELS / "public_signals.parquet")
+def synth_bars(seed: int) -> pd.DataFrame:
+    from profit.feed import SynthFeed
+    day = pd.Timestamp("2026-11-30").date()
+    return SynthFeed(str(day), seed).session(day)
 
 
 @st.cache_data
@@ -80,39 +82,17 @@ def draw(bars: pd.DataFrame | None, table: pd.DataFrame, items: list[dict], rela
 def chart_tab():
     left, right = st.columns([1, 3])
     with left:
-        src = st.radio("Bars", ["2025 demo (relative ticks)", "Synthetic session (Monte Carlo)", "Upload a CSV"])
-        script_text = st.text_area("Overlay script", DEFAULT_SCRIPT, height=300,
-                                   help="YAML. Expressions can use any signal column and the inputs.")
+        seed = st.number_input("Session seed", 0, 10_000, 7,
+                               help="Bars are a made-up Monte Carlo session; each seed is a different day.")
+        with st.expander("Overlay script"):
+            script_text = st.text_area("YAML", DEFAULT_SCRIPT, height=300, label_visibility="collapsed")
     bars, relative = None, False
     try:
-        if src.startswith("2025"):
-            sig = public_signals()
-            day = left.selectbox("Trading day", sorted(sig["day"].unique())[::-1])
-            table = sig[sig["day"] == day].copy()
-            table = table.assign(price=table["limit_rel"], tp_price=table["tp_rel"], sl_price=table["sl_rel"])
-            relative = True
-        elif src.startswith("Synthetic"):
-            from profit.feed import SynthFeed
-            from profit.signals import signals
-            seed = left.number_input("Seed", 0, 10_000, 7, help="Each seed is a different made-up session.")
-            day = pd.Timestamp("2026-11-30").date()
-            bars = SynthFeed(str(day), int(seed)).session(day)
-            table = signals(bars, day, brain())
-            bars = bars[bars["day"] == day]
-            st.caption("Synthetic bars: fat-tailed, volatility clustering, intraday U shape. Not market data.")
-        else:
-            from profit.feed import CSVFeed
-            from profit.signals import signals
-            up = left.file_uploader("1-minute bars: t,o,h,l,c,v (UTC)", type="csv")
-            if not up:
-                st.info("Upload 1-minute bars for a trading day plus the 30 hours before it. "
-                        "Make one locally with `uv run python -m profit.fetch --day YYYY-MM-DD --out mnq.csv`.")
-                return
-            feed = CSVFeed(up)
-            day = left.selectbox("Trading day", feed.days()[::-1])
-            bars = feed.session(day)
-            table = signals(bars, day, brain())
-            bars = bars[bars["day"] == day]
+        from profit.signals import signals
+        day = pd.Timestamp("2026-11-30").date()
+        bars = synth_bars(int(seed))
+        table = signals(bars, day, brain())
+        bars = bars[bars["day"] == day]
         items = Script.parse(script_text).run(table) if len(table) else []
     except OverlayError as e:
         st.error(f"Overlay script: {e}")
@@ -123,13 +103,16 @@ def chart_tab():
     with right:
         st.plotly_chart(draw(bars, table, items, relative), use_container_width=True)
         trades = table[table["trade"]] if "trade" in table else table
-        st.caption(f"{len(table)} decisions, {len(trades)} above the EV threshold. "
-                   "EV is fill probability x expected ticks after fees, from the walk-forward-tuned models.")
+        st.caption(f"{len(table)} decisions, {len(trades)} called long or short. Bars are synthetic "
+                   "(fat tails, volatility clustering, intraday U shape), not market data; the limits, fill "
+                   "odds and TP/SL drawn on them come from the real trained model.")
         cols = [c for c in ["t", "dir", "regime", "p_long", "p_short", "side", "offset", "p_fill", "mu", "ev", "tp", "sl",
                              "realised"] if c in table]
         st.dataframe(trades[cols].round({c: 3 for c in cols if c != "t"}), use_container_width=True, hide_index=True)
         if not relative and len(trades):
             explain(trades)
+        with st.expander("Model results (walk-forward and 2025 holdout)"):
+            results_tab()
 
 
 def explain(trades: pd.DataFrame):
@@ -208,12 +191,10 @@ def results_tab():
 
 
 st.title("Profit")
-st.caption("Where to rest an MNQ limit, how likely it fills, and which bracket keeps a prop account alive. "
-           "Bars come from any parsed chart feed; only our model's output is drawn on top.")
-tabs = st.tabs(["Chart", "Prop rules", "Results"])
+st.caption("Where to rest an MNQ limit, how likely it fills, and whether the resulting trades would pass "
+           "a Topstep 50K Combine. MIS 545, team Profit.")
+tabs = st.tabs(["Topstep Combine", "Limits on a chart"])
 with tabs[0]:
-    chart_tab()
-with tabs[1]:
     rules_tab()
-with tabs[2]:
-    results_tab()
+with tabs[1]:
+    chart_tab()

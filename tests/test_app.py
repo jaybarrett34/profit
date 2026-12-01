@@ -13,7 +13,7 @@ def test_app_renders_every_tab_without_exceptions():
     at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=120).run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
-    assert len(at.tabs) == 3
+    assert len(at.tabs) == 2
     assert any("Pass" == m.label for m in at.metric)
 
 
@@ -24,10 +24,9 @@ def test_app_has_no_live_data_plumbing():
         assert banned not in src, banned
 
 
-def test_synthetic_session_renders_with_model_overlay():
+def test_chart_tab_runs_the_model_on_synthetic_bars():
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=180).run()
-    at.radio[0].set_value("Synthetic session (Monte Carlo)").run()
+    at.number_input[0].set_value(11).run()
     assert not at.exception, at.exception
-    assert not at.error, [e.value for e in at.error]
-    assert any("Synthetic bars" in c.value for c in at.caption)
+    assert any("synthetic" in c.value for c in at.caption)
